@@ -1,0 +1,43 @@
+{
+  "name": "AC Control",
+  "description": "Air conditioner status and quick controls on hover",
+  "icon": "E9CA",
+  "kind": "draw",
+  "run": ["python", "ac_control.py"],
+  "files": ["ac_control.py", "lang/pt-BR.txt"],
+  "offers": {
+    "settings": true,
+    "shortcuts": false,
+    "scroll": false,
+    "show": true,
+    "position": true,
+    "lock": true,
+    "hover": true,
+    "click": true,
+    "network": true
+  },
+  "settings": [
+    {
+      "kind": "toggle",
+      "key": "ShowEnergy",
+      "name": "Show 24h energy",
+      "default": 1,
+      "glyph": "E945"
+    },
+    {
+      "kind": "toggle",
+      "key": "ShowOutdoor",
+      "name": "Show outdoor temperature",
+      "default": 1,
+      "glyph": "E706"
+    }
+  ],
+  "widgets": [
+    {
+      "key": "ac",
+      "name": "Air Conditioner",
+      "glyph": "E9CA",
+      "card": "ac"
+    }
+  ]
+}

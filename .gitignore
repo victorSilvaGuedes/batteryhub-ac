@@ -1,0 +1,12 @@
+# Local configuration & caches
+config.local.json
+settings.ini
+cache.json
+
+# Python
+__pycache__/
+*.py[cod]
+
+# Previews / temp
+preview/
+*.png

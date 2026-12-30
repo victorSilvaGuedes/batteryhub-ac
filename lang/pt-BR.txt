@@ -1,0 +1,8 @@
+# Português (Brasil) (pt-BR)
+@code = pt-BR
+@name = Português (Brasil)
+
+Air conditioner status and quick controls on hover = Status e controle rápido do ar-condicionado no hover
+Show 24h energy = Mostrar consumo (24h)
+Show outdoor temperature = Mostrar temp. externa
+Air Conditioner = Ar-condicionado
