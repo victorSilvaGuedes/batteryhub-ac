@@ -715,16 +715,12 @@ def render_card(
     if online and ac:
         register_area(areas, buttons, gx - int(4 * s), y, gx + grp_w + int(4 * s), y + hdr_h, ss, "open")
 
-        # Power icon button pinned far right
+        # Power icon button pinned far right (no background: red to turn off, green to turn on)
         pbtn_sz = int(round(26 * s))
         pbtn_x = W - pad - pbtn_sz
         pbtn_y = y + (hdr_h - pbtn_sz) // 2
-        if is_on:
-            pb_fill, pb_fg, pb_out = power_on, on_power, power_on
-        else:
-            pb_fill, pb_fg, pb_out = surface, text, stroke
-        draw.rounded_rectangle([pbtn_x, pbtn_y, pbtn_x + pbtn_sz, pbtn_y + pbtn_sz], radius=int(round(8 * s)), fill=pb_fill, outline=pb_out, width=line_w)
-        draw_power_icon(draw, pbtn_x + pbtn_sz / 2, pbtn_y + pbtn_sz / 2 + int(round(0.6 * s)), pbtn_sz * 0.25, pb_fg, max(2, int(round(2 * s))))
+        pb_fg = red if is_on else power_on
+        draw_power_icon(draw, pbtn_x + pbtn_sz / 2, pbtn_y + pbtn_sz / 2 + int(round(0.6 * s)), pbtn_sz * 0.30, pb_fg, max(2, int(round(2.2 * s))))
         register_area(areas, buttons, pbtn_x, pbtn_y, pbtn_x + pbtn_sz, pbtn_y + pbtn_sz, ss, "toggle_power")
 
         # Status pill immediately to the left of the power button
@@ -993,6 +989,9 @@ def run_preview(out_dir):
     card_en_light.save(os.path.join(out_dir, "ac_opt1_final_en_light.png"))
     card_pt_dark, _, _ = render_card(1.5, False, "", sample_ac, sample_energy, True, None, lang_key="pt")
     card_pt_dark.save(os.path.join(out_dir, "ac_opt1_final_pt_dark.png"))
+    sample_off = dict(sample_ac, power_on=False)
+    card_off_dark, _, _ = render_card(1.5, False, "", sample_off, sample_energy, True, None, lang_key="en")
+    card_off_dark.save(os.path.join(out_dir, "ac_opt1_final_off_dark.png"))
     print(f"Preview saved to {out_dir} ({len(areas_en)} interactive areas)")
 
 
