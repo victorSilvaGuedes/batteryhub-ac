@@ -715,12 +715,14 @@ def render_card(
     if online and ac:
         register_area(areas, buttons, gx - int(4 * s), y, gx + grp_w + int(4 * s), y + hdr_h, ss, "open")
 
-        # Power icon button pinned far right (no background: red to turn off, green to turn on)
+        # Power icon button pinned far right (translucent circle: red to turn off, green to turn on)
         pbtn_sz = int(round(26 * s))
         pbtn_x = W - pad - pbtn_sz
         pbtn_y = y + (hdr_h - pbtn_sz) // 2
         pb_fg = red if is_on else power_on
-        draw_power_icon(draw, pbtn_x + pbtn_sz / 2, pbtn_y + pbtn_sz / 2 + int(round(0.6 * s)), pbtn_sz * 0.30, pb_fg, max(2, int(round(2.2 * s))))
+        pb_bg = blend_rgb(pal["panel"], pb_fg[:3], 0.16)
+        draw.ellipse([pbtn_x, pbtn_y, pbtn_x + pbtn_sz, pbtn_y + pbtn_sz], fill=pb_bg)
+        draw_power_icon(draw, pbtn_x + pbtn_sz / 2, pbtn_y + pbtn_sz / 2 + int(round(0.6 * s)), pbtn_sz * 0.24, pb_fg, max(2, int(round(2.0 * s))))
         register_area(areas, buttons, pbtn_x, pbtn_y, pbtn_x + pbtn_sz, pbtn_y + pbtn_sz, ss, "toggle_power")
 
         # Status pill immediately to the left of the power button
