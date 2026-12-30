@@ -766,9 +766,18 @@ def render_card(
     plus_x = hero_x + h_w + st_gap
     st_y = y + (hero_h - st_sz) // 2
 
-    for sx, sym, act in ((minus_x, "−", "temp_down"), (plus_x, "+", "temp_up")):
+    for sx, is_plus, act in ((minus_x, False, "temp_down"), (plus_x, True, "temp_up")):
         draw.rounded_rectangle([sx, st_y, sx + st_sz, st_y + st_sz], radius=int(round(8 * s)), fill=surface, outline=stroke, width=line_w)
-        draw_text_center(draw, sx + st_sz / 2, st_y + st_sz / 2, sym, f_step, text if is_on else dim)
+        # Pixel-perfect geometric minus/plus bars centered on exact box center
+        scx = sx + st_sz / 2
+        scy = st_y + st_sz / 2
+        arm = int(round(st_sz * 0.21))
+        thick = max(2, int(round(st_sz * 0.075)))
+        half_t = thick / 2
+        fg_step = text if is_on else dim
+        draw.rounded_rectangle([scx - arm, scy - half_t, scx + arm, scy + half_t], radius=max(1, int(half_t)), fill=fg_step)
+        if is_plus:
+            draw.rounded_rectangle([scx - half_t, scy - arm, scx + half_t, scy + arm], radius=max(1, int(half_t)), fill=fg_step)
         register_area(areas, buttons, sx, st_y, sx + st_sz, st_y + st_sz, ss, act)
 
     draw.text((hero_x - h_bb[0], y + (hero_h - (h_bb[3] - h_bb[1])) // 2 - h_bb[1]), hero_txt, font=f_hero, fill=text if is_on else dim)
