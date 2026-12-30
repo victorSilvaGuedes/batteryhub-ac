@@ -562,6 +562,13 @@ def draw_text_right(draw, x_right, y, text, font, fill):
     draw.text((x_right - tw, y), text, font=font, fill=fill)
 
 
+def draw_power_icon(draw, cx, cy, r, color, width):
+    # Clean geometric power symbol: open arc at top + vertical bar
+    bbox = [cx - r, cy - r, cx + r, cy + r]
+    draw.arc(bbox, start=308, end=232, fill=color, width=width)
+    draw.line([(cx, cy - r * 1.12), (cx, cy - r * 0.05)], fill=color, width=width)
+
+
 def draw_text_center(draw, cx, cy, text, font, fill):
     bbox = draw.textbbox((0, 0), text, font=font)
     tw = bbox[2] - bbox[0]
@@ -708,20 +715,32 @@ def render_card(
     if online and ac:
         register_area(areas, buttons, gx - int(4 * s), y, gx + grp_w + int(4 * s), y + hdr_h, ss, "open")
 
-        btn_txt = t["self_clean"] if ac.get("self_clean_active") else (t["on"] if is_on else t["off"])
-        pw = max(int(round(58 * s)), int(draw.textlength(btn_txt, font=f_ctrl)) + int(round(20 * s)))
-        ph = int(round(24 * s))
-        px = W - pad - pw
-        py = y + (hdr_h - ph) // 2
-        if ac.get("self_clean_active"):
-            p_fill, p_fg, p_out = blend_rgb(pal["panel"], accent[:3], 0.18), accent, accent
-        elif is_on:
-            p_fill, p_fg, p_out = power_on, on_power, power_on
+        # Power icon button pinned far right
+        pbtn_sz = int(round(26 * s))
+        pbtn_x = W - pad - pbtn_sz
+        pbtn_y = y + (hdr_h - pbtn_sz) // 2
+        if is_on:
+            pb_fill, pb_fg, pb_out = power_on, on_power, power_on
         else:
-            p_fill, p_fg, p_out = surface, dim, stroke
-        draw.rounded_rectangle([px, py, px + pw, py + ph], radius=int(round(12 * s)), fill=p_fill, outline=p_out, width=line_w)
-        draw_text_center(draw, px + pw / 2, py + ph / 2, btn_txt, f_ctrl, p_fg)
-        register_area(areas, buttons, px, py, px + pw, py + ph, ss, "toggle_power")
+            pb_fill, pb_fg, pb_out = surface, text, stroke
+        draw.rounded_rectangle([pbtn_x, pbtn_y, pbtn_x + pbtn_sz, pbtn_y + pbtn_sz], radius=int(round(8 * s)), fill=pb_fill, outline=pb_out, width=line_w)
+        draw_power_icon(draw, pbtn_x + pbtn_sz / 2, pbtn_y + pbtn_sz / 2 + int(round(0.6 * s)), pbtn_sz * 0.25, pb_fg, max(2, int(round(2 * s))))
+        register_area(areas, buttons, pbtn_x, pbtn_y, pbtn_x + pbtn_sz, pbtn_y + pbtn_sz, ss, "toggle_power")
+
+        # Status pill immediately to the left of the power button
+        st_txt = t["self_clean"] if ac.get("self_clean_active") else (t["on"] if is_on else t["off"])
+        sw = max(int(round(44 * s)), int(draw.textlength(st_txt, font=f_ctrl)) + int(round(18 * s)))
+        sh = int(round(22 * s))
+        sx = pbtn_x - int(round(8 * s)) - sw
+        sy = y + (hdr_h - sh) // 2
+        if ac.get("self_clean_active"):
+            s_fill, s_fg = blend_rgb(pal["panel"], accent[:3], 0.16), accent
+        elif is_on:
+            s_fill, s_fg = blend_rgb(pal["panel"], pal["power_on"], 0.16), power_on
+        else:
+            s_fill, s_fg = surface, dim
+        draw.rounded_rectangle([sx, sy, sx + sw, sy + sh], radius=sh // 2, fill=s_fill)
+        draw_text_center(draw, sx + sw / 2, sy + sh / 2, st_txt, f_ctrl, s_fg)
     else:
         st_txt = t["offline"]
         st_w = draw.textlength(st_txt, font=f_ctrl) + int(round(18 * s))
