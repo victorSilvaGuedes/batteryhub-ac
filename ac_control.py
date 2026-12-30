@@ -6,6 +6,7 @@ import threading
 import urllib.error
 import urllib.request
 import webbrowser
+from datetime import datetime
 from PIL import Image, ImageDraw, ImageFont
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
@@ -28,8 +29,12 @@ POLL_ONLINE_SEC = 10
 POLL_OFFLINE_SEC = 15
 MAX_PIXELS = 1_048_576
 MMAP_SIZE = 4 << 20
-SUPPORTED_MODES_DEFAULT = ["auto", "cool", "dry", "fan", "heat"]
-QUICK_FLAGS = ["eco", "turbo", "sleep"]
+
+DEFAULT_MODES = ["auto", "cool", "dry", "fan", "heat"]
+DEFAULT_FANS = ["auto", "silent", "low", "medium", "high", "turbo"]
+DEFAULT_GEARS = ["50", "75", "100"]
+DEFAULT_SWINGS = ["off", "vertical", "horizontal", "both"]
+TIMER_PRESETS = [("30", "30m"), ("60", "1h"), ("120", "2h"), ("240", "4h")]
 
 I18N = {
     "en": {
@@ -45,15 +50,18 @@ I18N = {
         "open_dashboard": "Open dashboard",
         "indoor": "Indoor",
         "outdoor": "Outdoor",
-        "fan": "Fan",
+        "mode": "Mode",
+        "fan": "Fan speed",
+        "power_limit": "Power limit",
         "swing": "Swing",
+        "functions": "Functions",
+        "timer": "Auto-off timer",
+        "off_at": "Off at",
+        "cancel": "Cancel",
         "usage": "Usage",
         "last_24h": "Last 24h",
         "backend_unavailable": "Local backend unavailable",
         "backend_hint": "Start your AC backend on port 8000.",
-        "led_off": "LED off",
-        "muted": "Muted",
-        "purifier": "Purifier",
         "modes": {
             "auto": "Auto",
             "cool": "Cool",
@@ -65,21 +73,26 @@ I18N = {
             "auto": "Auto",
             "silent": "Silent",
             "low": "Low",
-            "medium": "Medium",
+            "medium": "Med",
             "high": "High",
             "turbo": "Turbo",
         },
         "swings": {
             "off": "Off",
-            "vertical": "Vertical",
-            "horizontal": "Horizontal",
+            "vertical": "Vert",
+            "horizontal": "Horiz",
             "both": "Both",
         },
-        "flags": {
-            "eco": "Eco",
-            "turbo": "Turbo",
-            "sleep": "Sleep",
-        },
+        "funcs": [
+            ("eco", "Eco"),
+            ("turbo", "Turbo"),
+            ("sleep", "Sleep"),
+            ("breeze_away", "Breeze away"),
+            ("purifier", "Purifier"),
+            ("display_on", "LED"),
+            ("beep", "Beep"),
+            ("self_clean_active", "Self-clean"),
+        ],
     },
     "pt": {
         "title": "Ar-condicionado",
@@ -94,15 +107,18 @@ I18N = {
         "open_dashboard": "Abrir painel",
         "indoor": "Interna",
         "outdoor": "Externa",
+        "mode": "Modo",
         "fan": "Ventilação",
-        "swing": "Swing",
+        "power_limit": "Limite de potência",
+        "swing": "Oscilação",
+        "functions": "Funções",
+        "timer": "Desligar automaticamente",
+        "off_at": "Desliga às",
+        "cancel": "Cancelar",
         "usage": "Consumo",
         "last_24h": "Últimas 24h",
         "backend_unavailable": "Backend local indisponível",
         "backend_hint": "Inicie o servidor do ar-condicionado na porta 8000.",
-        "led_off": "LED off",
-        "muted": "Mudo",
-        "purifier": "Purificador",
         "modes": {
             "auto": "Auto",
             "cool": "Gelar",
@@ -112,7 +128,7 @@ I18N = {
         },
         "fans": {
             "auto": "Auto",
-            "silent": "Silencioso",
+            "silent": "Silenc.",
             "low": "Baixa",
             "medium": "Média",
             "high": "Alta",
@@ -120,15 +136,20 @@ I18N = {
         },
         "swings": {
             "off": "Desl.",
-            "vertical": "Vertical",
-            "horizontal": "Horizontal",
+            "vertical": "Vert",
+            "horizontal": "Horiz",
             "both": "Ambos",
         },
-        "flags": {
-            "eco": "Eco",
-            "turbo": "Turbo",
-            "sleep": "Sleep",
-        },
+        "funcs": [
+            ("eco", "Eco"),
+            ("turbo", "Turbo"),
+            ("sleep", "Dormir"),
+            ("breeze_away", "Sem vento"),
+            ("purifier", "Purificador"),
+            ("display_on", "LED"),
+            ("beep", "Bipe"),
+            ("self_clean_active", "Limpeza"),
+        ],
     },
 }
 
@@ -172,7 +193,6 @@ def load_config():
         "backend_url": DEFAULT_BACKEND_URL,
         "api_token": "",
         "title": "",
-        "currency": "",
     }
     for path in CONFIG_PATHS:
         if not os.path.exists(path):
@@ -189,8 +209,6 @@ def load_config():
                     cfg["api_token"] = str(data["api_token"]).strip()
                 if data.get("title"):
                     cfg["title"] = str(data["title"]).strip()
-                if data.get("currency"):
-                    cfg["currency"] = str(data["currency"]).strip().upper()
             break
         except Exception as exc:
             print(f"config error ({path}): {exc}", file=sys.stderr, flush=True)
@@ -371,6 +389,18 @@ def dispatch_action(action):
         payload = {"target_temp": min(31.0, float(cur_ac.get("target_temp") or 24.0) + 1.0)}
     elif action.startswith("set_mode:"):
         payload = {"mode": action.split(":", 1)[1]}
+    elif action.startswith("set_fan:"):
+        payload = {"fan_speed": action.split(":", 1)[1]}
+    elif action.startswith("set_gear:"):
+        payload = {"rate_select": action.split(":", 1)[1]}
+    elif action.startswith("set_swing:"):
+        payload = {"swing": action.split(":", 1)[1]}
+    elif action.startswith("set_timer:"):
+        payload = {"sleep_timer_minutes": int(action.split(":", 1)[1])}
+    elif action == "start_self_clean":
+        if cur_ac.get("self_clean_active"):
+            return
+        payload = {"start_self_clean": True}
     elif action.startswith("toggle_flag:"):
         flag = action.split(":", 1)[1]
         payload = {flag: not bool(cur_ac.get(flag))}
@@ -393,35 +423,39 @@ def font_load(size, bold=False):
     return ImageFont.load_default()
 
 
-# Hallmark theme tokens — single palette block, no stray hex values downstream.
+# Hallmark Option 1 — Obsidian Rail tokens (single palette block).
 def parse_bgr_palette(colours_str, light):
     if light:
         pal = {
             "panel": (246, 243, 237),
-            "surface": (236, 231, 222),
+            "surface": (235, 230, 221),
             "text": (22, 21, 19),
             "dim": (104, 98, 89),
-            "stroke": (218, 211, 200),
+            "stroke": (216, 209, 198),
             "accent": (2, 132, 199),
             "blue": (2, 132, 199),
             "red": (180, 35, 24),
-            "track": (212, 206, 196),
-            "green": (6, 118, 71),
+            "track": (210, 204, 194),
+            "power_on": (6, 118, 71),
+            "on_power": (255, 255, 255),
             "on_accent": (255, 255, 255),
+            "amber": (154, 91, 0),
         }
     else:
         pal = {
             "panel": (17, 18, 21),
-            "surface": (28, 30, 36),
+            "surface": (27, 29, 35),
             "text": (244, 244, 245),
-            "dim": (148, 152, 163),
+            "dim": (146, 151, 162),
             "stroke": (42, 45, 54),
             "accent": (56, 189, 248),
             "blue": (56, 189, 248),
             "red": (248, 113, 113),
             "track": (52, 56, 66),
-            "green": (52, 211, 153),
-            "on_accent": (12, 16, 22),
+            "power_on": (52, 211, 153),
+            "on_power": (10, 20, 16),
+            "on_accent": (10, 15, 22),
+            "amber": (245, 185, 66),
         }
 
     parts = [p.strip() for p in str(colours_str or "").split(",") if p.strip()]
@@ -496,30 +530,21 @@ def render_taskbar_icon(h_px, scale, light, ac, online, mono=False):
 def fmt_temp(val, lang_key="en"):
     if val is None:
         return "—"
-    n = float(val)
-    if abs(n - round(n)) < 0.05:
-        return f"{int(round(n))}°C"
-    s = f"{n:.1f}°C"
+    s = f"{float(val):.1f}°C"
     return s.replace(".", ",") if lang_key == "pt" else s
 
 
-def fmt_cost(energy, currency_hint=""):
-    if energy is None:
+def fmt_timer_label(ac, t):
+    raw = ac.get("timer_off_at") if ac else None
+    if not raw:
         return ""
-    if "cost_brl" in energy and energy.get("cost_brl") is not None and (not currency_hint or currency_hint == "BRL"):
-        n = float(energy.get("cost_brl") or 0)
-        return f"R$ {n:,.2f}".replace(",", "X").replace(".", ",").replace("X", ".")
-    raw = energy.get("cost")
-    if raw is None:
+    if isinstance(raw, str) and len(raw) <= 12 and ":" in raw and "T" not in raw:
+        return f"{t['off_at']} {raw}"
+    try:
+        dt = datetime.fromisoformat(str(raw).replace("Z", "+00:00")).astimezone()
+        return f"{t['off_at']} {dt.strftime('%H:%M')}"
+    except Exception:
         return ""
-    n = float(raw or 0)
-    if currency_hint == "BRL":
-        return f"R$ {n:,.2f}".replace(",", "X").replace(".", ",").replace("X", ".")
-    if currency_hint == "EUR":
-        return f"€{n:,.2f}"
-    if currency_hint == "GBP":
-        return f"£{n:,.2f}"
-    return f"${n:,.2f}"
 
 
 def blend_rgb(bg, fg, alpha):
@@ -554,6 +579,33 @@ def register_area(areas, buttons, x0, y0, x1, y1, ss, action):
     buttons[idx] = action
 
 
+def draw_segmented(draw, areas, buttons, x, y, w, h, items, active_key, action_prefix, pal, s, ss, f_ctrl, is_on=True):
+    line_w = max(1, int(round(1 * s)))
+    r = int(round(7 * s))
+    surface = (*pal["surface"], 255)
+    stroke = (*pal["stroke"], 255)
+    accent = (*pal["blue"], 255)
+    on_accent = (*pal["on_accent"], 255)
+    dim = (*pal["dim"], 255)
+    text = (*pal["text"], 255)
+
+    draw.rounded_rectangle([x, y, x + w, y + h], radius=r, fill=surface, outline=stroke, width=line_w)
+    if not items:
+        return
+    pad = int(round(3 * s))
+    slot_w = (w - pad * 2) / len(items)
+    for i, (key, label) in enumerate(items):
+        x0 = x + pad + slot_w * i
+        x1 = x0 + slot_w
+        active = key == active_key
+        if active:
+            fill = accent if is_on else blend_rgb(pal["surface"], pal["text"], 0.14)
+            draw.rounded_rectangle([x0, y + pad, x1, y + h - pad], radius=max(3, r - int(2 * s)), fill=fill)
+        fg = (on_accent if is_on else text) if active else dim
+        draw_text_center(draw, (x0 + x1) / 2, y + h / 2, label, f_ctrl, fg)
+        register_area(areas, buttons, x0, y, x1, y + h, ss, f"{action_prefix}:{key}")
+
+
 def render_card(
     scale,
     light,
@@ -565,7 +617,6 @@ def render_card(
     settings=None,
     lang_key="en",
     title_override="",
-    currency_hint="",
 ):
     t = tr(lang_key)
     cfg_set = settings or DEFAULT_SETTINGS
@@ -580,80 +631,57 @@ def render_card(
     dim = (*pal["dim"], 255)
     stroke = (*pal["stroke"], 255)
     accent = (*pal["blue"], 255)
-    green = (*pal["green"], 255)
+    power_on = (*pal["power_on"], 255)
+    on_power = (*pal["on_power"], 255)
     red = (*pal["red"], 255)
-    on_accent = (*pal["on_accent"], 255)
+    amber = (*pal["amber"], 255)
 
-    w_pt = 360
+    w_pt = 408
     ss = 2
     s = scale * ss
     W = int(round(w_pt * s))
-    pad = int(round(18 * s))
+    pad = int(round(16 * s))
+    inner_w = W - pad * 2
     line_w = max(1, int(round(1 * s)))
 
     f_title = font_load(13.5 * s, bold=True)
-    f_hero = font_load(34.0 * s, bold=True)
-    f_step = font_load(17.0 * s, bold=True)
+    f_hero = font_load(36.0 * s, bold=True)
+    f_step = font_load(18.0 * s, bold=True)
+    # Matching legible size for Indoor, Outdoor, Usage, Last 24h and their values
     f_lbl = font_load(11.0 * s, bold=False)
-    f_val = font_load(11.5 * s, bold=True)
-    f_ctrl = font_load(10.5 * s, bold=True)
-    f_small = font_load(10.5 * s, bold=False)
+    f_val = font_load(11.0 * s, bold=True)
+    f_ctrl = font_load(10.0 * s, bold=True)
 
     is_on = bool(online and ac and ac.get("power_on"))
     has_energy = bool(online and show_energy and energy)
 
-    cur_mode = str(ac.get("mode", "")).lower() if ac else ""
-    modes = [m for m in (ac.get("supported_modes") or SUPPORTED_MODES_DEFAULT) if m in t["modes"]][:5] if ac else []
-    fan_txt = t["fans"].get(str(ac.get("fan_speed", "")).lower(), str(ac.get("fan_speed", "—"))) if ac else "—"
-    swing_txt = t["swings"].get(str(ac.get("swing", "")).lower(), str(ac.get("swing", "—"))) if ac else "—"
-    watts_val = (ac.get("watts") if ac.get("watts") is not None else ac.get("estimated_watts")) if ac else None
-    watts_txt = f"{int(round(float(watts_val)))} W" if (is_on and watts_val is not None) else "0 W"
-
-    readonly_info = []
-    if online and ac:
-        if ac.get("purifier"):
-            readonly_info.append(t["purifier"])
-        if ac.get("display_on") is False:
-            readonly_info.append(t["led_off"])
-        if ac.get("beep") is False:
-            readonly_info.append(t["muted"])
-
-    info_rows = [
-        (t["fan"], fan_txt, text),
-        (t["swing"], swing_txt, text),
-        (t["usage"], watts_txt, accent if is_on else dim),
-    ]
-
-    # Measure vertical rhythm before painting so top & bottom breathing room match exactly.
-    measure_img = Image.new("RGBA", (1, 1), (0, 0, 0, 0))
-    m_draw = ImageDraw.Draw(measure_img)
-    title_bb = m_draw.textbbox((0, 0), card_title, font=f_title)
-    hdr_y = pad - title_bb[1]
-    hdr_h = title_bb[3] - title_bb[1]
-    foot_bb = m_draw.textbbox((0, 0), f"{t['last_24h']}  0.00 kWh", font=f_small)
-
-    hero_h = int(round(48 * s))
-    seg_h = int(round(30 * s))
+    hdr_h = int(round(26 * s))
+    hero_h = int(round(46 * s))
+    ambient_h = int(round(18 * s))
+    lbl_h = int(round(17 * s))
+    seg_h = int(round(29 * s))
     chip_h = int(round(26 * s))
-    row_step = int(round(22 * s))
-    gap_lg = int(round(14 * s))
-    gap_md = int(round(12 * s))
+    gap = int(round(6 * s))
+    func_h = 2 * chip_h + gap
+    sec_gap = int(round(12 * s))
+    foot_h = int(round(18 * s))
 
     if not online or not ac:
-        err_yy = pad + hdr_h + int(round(20 * s))
-        err_bb = m_draw.textbbox((0, 0), t["backend_hint"], font=f_small)
-        H = err_yy + int(round(22 * s)) + err_bb[3] + pad
+        H = pad + hdr_h + int(round(18 * s)) + int(round(22 * s)) + int(round(18 * s)) + pad
     else:
-        flow_y = pad + hdr_h + gap_lg
-        flow_y += hero_h + gap_lg          # hero + temp stepper
-        flow_y += seg_h + gap_md           # mode segmented control
-        flow_y += chip_h + gap_lg          # quick toggle chips (Eco / Turbo / Sleep)
-        flow_y += line_w + gap_md          # divider
-        flow_y += len(info_rows) * row_step
-        if readonly_info:
-            flow_y += int(round(4 * s)) + int(round(22 * s))
-        flow_y += line_w + int(round(10 * s)) + (foot_bb[3] - foot_bb[1])
-        H = flow_y + pad
+        H = (
+            pad + hdr_h + int(round(14 * s))
+            + hero_h + int(round(8 * s))
+            + ambient_h + int(round(14 * s))
+            + line_w + sec_gap
+            + lbl_h + seg_h + sec_gap          # Mode
+            + lbl_h + seg_h + sec_gap          # Fan speed
+            + lbl_h + seg_h + sec_gap          # Power limit + Swing
+            + lbl_h + func_h + sec_gap         # 8 Functions (4x2)
+            + lbl_h + seg_h + sec_gap          # Auto-off timer
+            + line_w + int(round(10 * s)) + foot_h
+            + pad
+        )
 
     h_pt = H / s
     img = Image.new("RGBA", (W, H), (0, 0, 0, 0))
@@ -665,148 +693,175 @@ def render_card(
     areas = []
     buttons = {}
 
-    # Header: icon + title (clickable -> open dashboard) + interactive Power button
-    ic_px = int(round(16 * s))
+    # Header: centered [icon] title (clickable -> open dashboard), Power pill pinned right
+    y = pad
+    ic_px = int(round(18 * s))
     ic = make_ac_pixel_16(accent if is_on else dim, n=ic_px)
-    img.alpha_composite(ic, (pad, pad + max(0, (hdr_h - ic_px) // 2)))
-    title_x = pad + ic_px + int(round(8 * s))
-    draw.text((title_x, hdr_y), card_title, font=f_title, fill=text)
+    t_bb = draw.textbbox((0, 0), card_title, font=f_title)
+    t_w = t_bb[2] - t_bb[0]
+    t_gap = int(round(8 * s))
+    grp_w = ic_px + t_gap + t_w
+    gx = (W - grp_w) // 2
+    img.alpha_composite(ic, (gx, y + (hdr_h - ic_px) // 2))
+    draw.text((gx + ic_px + t_gap, y + (hdr_h - (t_bb[3] - t_bb[1])) // 2 - t_bb[1]), card_title, font=f_title, fill=text)
 
     if online and ac:
-        title_w = draw.textlength(card_title, font=f_title)
-        register_area(areas, buttons, pad, pad - int(4 * s), title_x + title_w + int(4 * s), pad + hdr_h + int(4 * s), ss, "open")
+        register_area(areas, buttons, gx - int(4 * s), y, gx + grp_w + int(4 * s), y + hdr_h, ss, "open")
 
-        btn_txt = t["on"] if is_on else t["off"]
+        btn_txt = t["self_clean"] if ac.get("self_clean_active") else (t["on"] if is_on else t["off"])
+        pw = max(int(round(58 * s)), int(draw.textlength(btn_txt, font=f_ctrl)) + int(round(20 * s)))
+        ph = int(round(24 * s))
+        px = W - pad - pw
+        py = y + (hdr_h - ph) // 2
         if ac.get("self_clean_active"):
-            btn_txt = t["self_clean"]
-        btn_w = max(int(round(56 * s)), int(draw.textlength(btn_txt, font=f_ctrl)) + int(round(22 * s)))
-        btn_h = int(round(24 * s))
-        bx0 = W - pad - btn_w
-        by0 = pad + (hdr_h - btn_h) // 2
-        if ac.get("self_clean_active"):
-            btn_fill, btn_fg, btn_out = blend_rgb(pal["panel"], accent[:3], 0.18), accent, accent
+            p_fill, p_fg, p_out = blend_rgb(pal["panel"], accent[:3], 0.18), accent, accent
         elif is_on:
-            btn_fill, btn_fg, btn_out = green, on_accent, green
+            p_fill, p_fg, p_out = power_on, on_power, power_on
         else:
-            btn_fill, btn_fg, btn_out = surface, dim, stroke
-        draw.rounded_rectangle([bx0, by0, W - pad, by0 + btn_h], radius=btn_h // 2, fill=btn_fill, outline=btn_out, width=line_w)
-        draw_text_center(draw, bx0 + btn_w / 2, by0 + btn_h / 2, btn_txt, f_ctrl, btn_fg)
-        register_area(areas, buttons, bx0, by0, W - pad, by0 + btn_h, ss, "toggle_power")
+            p_fill, p_fg, p_out = surface, dim, stroke
+        draw.rounded_rectangle([px, py, px + pw, py + ph], radius=int(round(12 * s)), fill=p_fill, outline=p_out, width=line_w)
+        draw_text_center(draw, px + pw / 2, py + ph / 2, btn_txt, f_ctrl, p_fg)
+        register_area(areas, buttons, px, py, px + pw, py + ph, ss, "toggle_power")
     else:
         st_txt = t["offline"]
         st_w = draw.textlength(st_txt, font=f_ctrl) + int(round(18 * s))
         st_h = int(round(22 * s))
         sx0 = W - pad - st_w
-        sy0 = pad + (hdr_h - st_h) // 2
+        sy0 = y + (hdr_h - st_h) // 2
         draw.rounded_rectangle([sx0, sy0, W - pad, sy0 + st_h], radius=st_h // 2, fill=blend_rgb(pal["panel"], red[:3], 0.14))
         draw_text_center(draw, sx0 + st_w / 2, sy0 + st_h / 2, st_txt, f_ctrl, red)
-        yy = pad + hdr_h + int(round(20 * s))
+        yy = pad + hdr_h + int(round(18 * s))
         draw.text((pad, yy), t["backend_unavailable"], font=f_val, fill=red)
-        draw.text((pad, yy + int(round(22 * s))), t["backend_hint"], font=f_small, fill=dim)
+        draw.text((pad, yy + int(round(22 * s))), t["backend_hint"], font=f_lbl, fill=dim)
         return img.resize((out_w, out_h), Image.Resampling.LANCZOS), areas, buttons
 
-    # Hero row: target temp + [-] [+] stepper + right-aligned ambient readings
-    yy = pad + hdr_h + gap_lg
-    target_t = ac.get("target_temp")
-    hero_txt = fmt_temp(target_t, lang_key).replace("°C", "°")
-    hero_bb = draw.textbbox((0, 0), hero_txt, font=f_hero)
-    hero_w = hero_bb[2] - hero_bb[0]
-    hero_y = yy + (hero_h - (hero_bb[3] - hero_bb[1])) // 2 - hero_bb[1]
-    draw.text((pad, hero_y), hero_txt, font=f_hero, fill=text if is_on else dim)
+    # Hero: centered  [ − ]   23.0°   [ + ]
+    y += hdr_h + int(round(14 * s))
+    target_t = float(ac.get("target_temp") if ac.get("target_temp") is not None else 24.0)
+    hero_txt = f"{target_t:.1f}°".replace(".", ",") if lang_key == "pt" else f"{target_t:.1f}°"
+    h_bb = draw.textbbox((0, 0), hero_txt, font=f_hero)
+    h_w = h_bb[2] - h_bb[0]
+    st_sz = int(round(36 * s))
+    st_gap = int(round(22 * s))
+    ctrl_total_w = st_sz + st_gap + h_w + st_gap + st_sz
+    minus_x = (W - ctrl_total_w) // 2
+    hero_x = minus_x + st_sz + st_gap
+    plus_x = hero_x + h_w + st_gap
+    st_y = y + (hero_h - st_sz) // 2
 
-    # Stepper controls beside target temperature
-    step_sz = int(round(30 * s))
-    step_gap = int(round(6 * s))
-    step_y = yy + (hero_h - step_sz) // 2
-    minus_x = pad + hero_w + int(round(14 * s))
-    plus_x = minus_x + step_sz + step_gap
-    for sx, label, act in ((minus_x, "−", "temp_down"), (plus_x, "+", "temp_up")):
-        draw.rounded_rectangle(
-            [sx, step_y, sx + step_sz, step_y + step_sz],
-            radius=int(round(8 * s)),
-            fill=surface,
-            outline=stroke,
-            width=line_w,
-        )
-        draw_text_center(draw, sx + step_sz / 2, step_y + step_sz / 2, label, f_step, text if is_on else dim)
-        register_area(areas, buttons, sx, step_y, sx + step_sz, step_y + step_sz, ss, act)
+    for sx, sym, act in ((minus_x, "−", "temp_down"), (plus_x, "+", "temp_up")):
+        draw.rounded_rectangle([sx, st_y, sx + st_sz, st_y + st_sz], radius=int(round(8 * s)), fill=surface, outline=stroke, width=line_w)
+        draw_text_center(draw, sx + st_sz / 2, st_y + st_sz / 2, sym, f_step, text if is_on else dim)
+        register_area(areas, buttons, sx, st_y, sx + st_sz, st_y + st_sz, ss, act)
 
-    indoor_str = f"{t['indoor']}  {fmt_temp(ac.get('indoor_temp'), lang_key)}"
-    draw_text_right(draw, W - pad, yy + int(round(6 * s)), indoor_str, f_lbl, text)
+    draw.text((hero_x - h_bb[0], y + (hero_h - (h_bb[3] - h_bb[1])) // 2 - h_bb[1]), hero_txt, font=f_hero, fill=text if is_on else dim)
+
+    # Centered Indoor / Outdoor readings
+    y += hero_h + int(round(8 * s))
+    sp_lv = int(round(6 * s))
+    sp_mid = int(round(28 * s))
+    in_lbl, in_val = t["indoor"], fmt_temp(ac.get("indoor_temp"), lang_key)
+    w_in_l = draw.textlength(in_lbl, font=f_lbl)
+    w_in_v = draw.textlength(in_val, font=f_val)
     if show_outdoor:
-        outdoor_str = f"{t['outdoor']}  {fmt_temp(ac.get('outdoor_temp'), lang_key)}"
-        draw_text_right(draw, W - pad, yy + int(round(26 * s)), outdoor_str, f_lbl, dim)
+        out_lbl, out_val = t["outdoor"], fmt_temp(ac.get("outdoor_temp"), lang_key)
+        w_out_l = draw.textlength(out_lbl, font=f_lbl)
+        w_out_v = draw.textlength(out_val, font=f_val)
+        amb_w = w_in_l + sp_lv + w_in_v + sp_mid + w_out_l + sp_lv + w_out_v
+        ax = (W - amb_w) / 2
+        draw.text((ax, y), in_lbl, font=f_lbl, fill=dim)
+        ax += w_in_l + sp_lv
+        draw.text((ax, y), in_val, font=f_val, fill=text)
+        ax += w_in_v + sp_mid
+        draw.text((ax, y), out_lbl, font=f_lbl, fill=dim)
+        ax += w_out_l + sp_lv
+        draw.text((ax, y), out_val, font=f_val, fill=text)
+    else:
+        amb_w = w_in_l + sp_lv + w_in_v
+        ax = (W - amb_w) / 2
+        draw.text((ax, y), in_lbl, font=f_lbl, fill=dim)
+        draw.text((ax + w_in_l + sp_lv, y), in_val, font=f_val, fill=text)
 
-    # Mode segmented control (single clean rail, no nested cards)
-    yy += hero_h + gap_lg
-    inner_w = W - pad * 2
-    draw.rounded_rectangle([pad, yy, W - pad, yy + seg_h], radius=int(round(8 * s)), fill=surface, outline=stroke, width=line_w)
-    if modes:
-        seg_pad = int(round(3 * s))
-        slot_w = (inner_w - seg_pad * 2) / len(modes)
-        for i, m in enumerate(modes):
-            mx0 = pad + seg_pad + slot_w * i
-            mx1 = mx0 + slot_w
-            active = m == cur_mode
-            if active:
-                draw.rounded_rectangle(
-                    [mx0, yy + seg_pad, mx1, yy + seg_h - seg_pad],
-                    radius=int(round(6 * s)),
-                    fill=accent if is_on else blend_rgb(pal["surface"], pal["text"], 0.14),
-                )
-            fg = (on_accent if is_on else text) if active else dim
-            draw_text_center(draw, (mx0 + mx1) / 2, yy + seg_h / 2, t["modes"][m], f_ctrl, fg)
-            register_area(areas, buttons, mx0, yy, mx1, yy + seg_h, ss, f"set_mode:{m}")
+    # Divider
+    y += ambient_h + int(round(14 * s))
+    draw.line([(pad, y), (W - pad, y)], fill=stroke, width=line_w)
+    y += line_w + sec_gap
 
-    # Quick toggle chips (Eco / Turbo / Sleep)
-    yy += seg_h + gap_md
-    chip_gap = int(round(8 * s))
-    chip_w = (inner_w - chip_gap * (len(QUICK_FLAGS) - 1)) / len(QUICK_FLAGS)
-    for i, flag in enumerate(QUICK_FLAGS):
-        cx0 = pad + i * (chip_w + chip_gap)
-        cx1 = cx0 + chip_w
-        active = bool(ac.get(flag)) and is_on
-        if active:
-            fill = blend_rgb(pal["panel"], accent[:3], 0.16)
-            outline = accent
-            fg = accent
-        else:
-            fill = surface
-            outline = stroke
-            fg = dim
-        draw.rounded_rectangle([cx0, yy, cx1, yy + chip_h], radius=chip_h // 2, fill=fill, outline=outline, width=line_w)
-        draw_text_center(draw, (cx0 + cx1) / 2, yy + chip_h / 2, t["flags"][flag], f_ctrl, fg)
-        register_area(areas, buttons, cx0, yy, cx1, yy + chip_h, ss, f"toggle_flag:{flag}")
+    # Mode
+    modes = [(m, t["modes"][m]) for m in (ac.get("supported_modes") or DEFAULT_MODES) if m in t["modes"]][:5]
+    draw.text((pad, y), t["mode"], font=f_lbl, fill=dim)
+    y += lbl_h
+    draw_segmented(draw, areas, buttons, pad, y, inner_w, seg_h, modes, str(ac.get("mode", "")).lower(), "set_mode", pal, s, ss, f_ctrl, is_on=is_on)
+    y += seg_h + sec_gap
 
-    # Divider + concise status rows
-    yy += chip_h + gap_lg
-    draw.line([(pad, yy), (W - pad, yy)], fill=stroke, width=line_w)
-    yy += line_w + gap_md
-    for lbl, val, v_col in info_rows:
-        draw.text((pad, yy), lbl, font=f_lbl, fill=dim)
-        draw_text_right(draw, W - pad, yy - int(round(1 * s)), val, f_val, v_col)
-        yy += row_step
+    # Fan speed
+    fans = [(f, t["fans"][f]) for f in (ac.get("supported_fan_speeds") or DEFAULT_FANS) if f in t["fans"]][:6]
+    draw.text((pad, y), t["fan"], font=f_lbl, fill=dim)
+    y += lbl_h
+    draw_segmented(draw, areas, buttons, pad, y, inner_w, seg_h, fans, str(ac.get("fan_speed", "")).lower(), "set_fan", pal, s, ss, f_ctrl, is_on=is_on)
+    y += seg_h + sec_gap
 
-    if readonly_info:
-        yy += int(round(4 * s))
-        draw.text((pad, yy), "   ".join(readonly_info), font=f_small, fill=dim)
-        yy += int(round(22 * s))
+    # Power limit (Gear) + Swing
+    gears = [(str(g), f"{g}%") for g in (ac.get("supported_rate_selects") or DEFAULT_GEARS)]
+    gears.sort(key=lambda pair: int(pair[0]) if pair[0].isdigit() else 999)
+    swings = [(sw, t["swings"][sw]) for sw in (ac.get("supported_swing_modes") or DEFAULT_SWINGS) if sw in t["swings"]][:4]
+    col_gap = int(round(10 * s))
+    lw = int(round(inner_w * 0.42))
+    rw = inner_w - lw - col_gap
+    draw.text((pad, y), t["power_limit"], font=f_lbl, fill=dim)
+    draw.text((pad + lw + col_gap, y), t["swing"], font=f_lbl, fill=dim)
+    y += lbl_h
+    draw_segmented(draw, areas, buttons, pad, y, lw, seg_h, gears, str(ac.get("rate_select", "100")), "set_gear", pal, s, ss, f_ctrl, is_on=is_on)
+    draw_segmented(draw, areas, buttons, pad + lw + col_gap, y, rw, seg_h, swings, str(ac.get("swing", "off")).lower(), "set_swing", pal, s, ss, f_ctrl, is_on=is_on)
+    y += seg_h + sec_gap
 
-    # Footer: 24h energy summary (if enabled) + subtle Open dashboard action
-    draw.line([(pad, yy), (W - pad, yy)], fill=stroke, width=line_w)
-    yy += line_w + int(round(10 * s)) - foot_bb[1]
+    # 8 Functions (4x2)
+    draw.text((pad, y), t["functions"], font=f_lbl, fill=dim)
+    y += lbl_h
+    col_w = (inner_w - gap * 3) / 4
+    r_chip = int(round(12 * s))
+    for idx, (flag, flabel) in enumerate(t["funcs"]):
+        c = idx % 4
+        row = idx // 4
+        x0 = pad + c * (col_w + gap)
+        y0 = y + row * (chip_h + gap)
+        active = bool(ac.get(flag)) and (is_on or flag in ("display_on", "beep", "self_clean_active"))
+        fill = blend_rgb(pal["panel"], pal["blue"], 0.16) if active else surface
+        outline = accent if active else stroke
+        fg = accent if active else dim
+        draw.rounded_rectangle([x0, y0, x0 + col_w, y0 + chip_h], radius=r_chip, fill=fill, outline=outline, width=line_w)
+        draw_text_center(draw, x0 + col_w / 2, y0 + chip_h / 2, flabel, f_ctrl, fg)
+        act = "start_self_clean" if flag == "self_clean_active" else f"toggle_flag:{flag}"
+        register_area(areas, buttons, x0, y0, x0 + col_w, y0 + chip_h, ss, act)
+    y += func_h + sec_gap
+
+    # Auto-off timer
+    draw.text((pad, y), t["timer"], font=f_lbl, fill=dim)
+    timer_lbl = fmt_timer_label(ac, t)
+    if timer_lbl:
+        draw_text_right(draw, W - pad, y, timer_lbl, f_ctrl, amber)
+    y += lbl_h
+    timer_items = list(TIMER_PRESETS) + ([("0", t["cancel"])] if ac.get("timer_off_at") else [])
+    draw_segmented(draw, areas, buttons, pad, y, inner_w, seg_h, timer_items, "", "set_timer", pal, s, ss, f_ctrl, is_on=is_on)
+    y += seg_h + sec_gap
+
+    # Footer: matching font size/weight with Indoor / Outdoor (kWh only, no currency)
+    draw.line([(pad, y), (W - pad, y)], fill=stroke, width=line_w)
+    y += line_w + int(round(10 * s))
+    watts_val = ac.get("watts") if ac.get("watts") is not None else ac.get("estimated_watts")
+    watts_txt = f"{int(round(float(watts_val)))} W" if (is_on and watts_val is not None) else "0 W"
+    u_lbl = t["usage"]
+    draw.text((pad, y), u_lbl, font=f_lbl, fill=dim)
+    draw.text((pad + draw.textlength(u_lbl, font=f_lbl) + sp_lv, y), watts_txt, font=f_val, fill=accent if is_on else dim)
+
     if has_energy:
         kwh = float(energy.get("kwh") or 0)
-        kwh_str = f"{kwh:.2f}".replace(".", ",") if lang_key == "pt" else f"{kwh:.2f}"
-        draw.text((pad, yy), f"{t['last_24h']}  {kwh_str} kWh", font=f_small, fill=dim)
-        cost_str = fmt_cost(energy, currency_hint)
-        if cost_str:
-            draw_text_right(draw, W - pad, yy, cost_str, f_small, text)
-    else:
-        open_txt = t["open_dashboard"]
-        open_w = draw.textlength(open_txt, font=f_ctrl)
-        draw.text((W - pad - open_w, yy), open_txt, font=f_ctrl, fill=accent)
-        register_area(areas, buttons, W - pad - open_w - int(4 * s), yy - int(4 * s), W - pad, yy + int(16 * s), ss, "open")
+        kwh_str = (f"{kwh:.2f}".replace(".", ",") if lang_key == "pt" else f"{kwh:.2f}") + " kWh"
+        k_lbl = t["last_24h"]
+        w_kv = draw.textlength(kwh_str, font=f_val)
+        w_kl = draw.textlength(k_lbl, font=f_lbl)
+        draw.text((W - pad - w_kv, y), kwh_str, font=f_val, fill=text)
+        draw.text((W - pad - w_kv - sp_lv - w_kl, y), k_lbl, font=f_lbl, fill=dim)
 
     return img.resize((out_w, out_h), Image.Resampling.LANCZOS), areas, buttons
 
@@ -876,7 +931,6 @@ def handle_draw(rest):
             settings=settings,
             lang_key=lang_key,
             title_override=cfg.get("title", ""),
-            currency_hint=cfg.get("currency", ""),
         )
         with state_lock:
             state["area_actions"] = buttons
@@ -900,23 +954,27 @@ def run_preview(out_dir):
         "mode": "cool",
         "fan_speed": "auto",
         "swing": "vertical",
+        "rate_select": "75",
         "eco": True,
         "turbo": False,
         "sleep": False,
+        "breeze_away": False,
         "purifier": True,
+        "display_on": True,
+        "beep": False,
         "self_clean_active": False,
+        "timer_off_at": "23:30",
         "watts": 640.0,
     }
-    sample_energy_en = {"kwh": 4.82, "cost": 0.96}
-    sample_energy_pt = {"kwh": 4.82, "cost_brl": 4.43}
+    sample_energy = {"kwh": 4.82}
 
-    card_en_dark, areas_en, btns_en = render_card(1.5, False, "", sample_ac, sample_energy_en, True, None, lang_key="en")
-    card_en_dark.save(os.path.join(out_dir, "ac_interactive_en_dark.png"))
-    card_en_light, _, _ = render_card(1.5, True, "", sample_ac, sample_energy_en, True, None, lang_key="en")
-    card_en_light.save(os.path.join(out_dir, "ac_interactive_en_light.png"))
-    card_pt_dark, _, _ = render_card(1.5, False, "", sample_ac, sample_energy_pt, True, None, lang_key="pt")
-    card_pt_dark.save(os.path.join(out_dir, "ac_interactive_pt_dark.png"))
-    print(f"Preview saved to {out_dir} ({len(areas_en)} interactive areas: {btns_en})")
+    card_en_dark, areas_en, btns_en = render_card(1.5, False, "", sample_ac, sample_energy, True, None, lang_key="en")
+    card_en_dark.save(os.path.join(out_dir, "ac_opt1_final_en_dark.png"))
+    card_en_light, _, _ = render_card(1.5, True, "", sample_ac, sample_energy, True, None, lang_key="en")
+    card_en_light.save(os.path.join(out_dir, "ac_opt1_final_en_light.png"))
+    card_pt_dark, _, _ = render_card(1.5, False, "", sample_ac, sample_energy, True, None, lang_key="pt")
+    card_pt_dark.save(os.path.join(out_dir, "ac_opt1_final_pt_dark.png"))
+    print(f"Preview saved to {out_dir} ({len(areas_en)} interactive areas)")
 
 
 def main():
@@ -959,11 +1017,7 @@ def main():
             dispatch_action(word)
         elif word in ("press", "click"):
             tokens = rest.strip().split()
-            idx = None
-            if tokens:
-                last = tokens[-1]
-                if last.isdigit():
-                    idx = int(last)
+            idx = int(tokens[-1]) if tokens and tokens[-1].isdigit() else None
             if idx is not None:
                 with state_lock:
                     action = state["area_actions"].get(idx)
